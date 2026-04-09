@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
-import { Trophy, Gift, Activity, Users, Plus, Trash2 } from 'lucide-react';
+import { Trophy, Gift, Users, Plus, Trash2 } from 'lucide-react';
 
 type Player = { id: string; name: string };
 type Prize = { id: string; name: string };
@@ -32,26 +32,30 @@ export default function RecordMatchForm({ onMatchRecorded }: { onMatchRecorded: 
 
   // Apuestas
   const [hasBets, setHasBets] = useState(true);
-  const [bets, setBets] = useState<Bet[]>([{
-    id: Date.now(),
-    t1Player: '',
-    t2Player: '',
-    amount: '1',
-    itemType: 'Almuerzo',
-    customPrize: ''
-  }]);
+  const [bets, setBets] = useState<Bet[]>([]);
+
+  // Initialize bets once on mount to avoid purity issues in initial state
+  useEffect(() => {
+    if (bets.length === 0) {
+      setBets([{
+        id: Date.now(),
+        t1Player: '',
+        t2Player: '',
+        amount: '1',
+        itemType: 'Almuerzo',
+        customPrize: ''
+      }]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMSG, setErrorMSG] = useState('');
 
-  useEffect(() => {
-    fetchInitialData();
-  }, []);
-
   const fetchInitialData = async () => {
     const { data: pData } = await supabase.from('players').select('*').order('name');
     if (pData) setPlayers(pData);
-    
+
     const { data: prizeData } = await supabase.from('prizes').select('*').order('name');
     if (prizeData) setPrizesList(prizeData);
 
@@ -76,7 +80,7 @@ export default function RecordMatchForm({ onMatchRecorded }: { onMatchRecorded: 
   };
 
   const addBet = () => {
-    setBets([...bets, {
+    setBets(currentBets => [...currentBets, {
       id: Date.now(),
       t1Player: '',
       t2Player: '',
@@ -87,12 +91,25 @@ export default function RecordMatchForm({ onMatchRecorded }: { onMatchRecorded: 
   };
 
   const removeBet = (id: number) => {
-    setBets(bets.filter(b => b.id !== id));
+    setBets(currentBets => currentBets.filter(b => b.id !== id));
   };
 
   const updateBet = (id: number, field: keyof Bet, value: string) => {
-    setBets(bets.map(b => b.id === id ? { ...b, [field]: value } : b));
+    setBets(currentBets => currentBets.map(b => b.id === id ? { ...b, [field]: value } : b));
   };
+
+  useEffect(() => {
+    fetchInitialData();
+  }, []);
+
+  // Auto-fill 1v1 players into bets
+  useEffect(() => {
+    if (!isDoubles && player1 && player2 && bets.length === 1 && !bets[0].t1Player && !bets[0].t2Player) {
+      updateBet(bets[0].id, 't1Player', player1);
+      updateBet(bets[0].id, 't2Player', player2);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [player1, player2, isDoubles, bets.length]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,9 +131,21 @@ export default function RecordMatchForm({ onMatchRecorded }: { onMatchRecorded: 
 
     // Validar apuestas
     if (hasBets) {
+      if (bets.length === 0) {
+        setErrorMSG('Si has activado las apuestas, debes añadir al menos una.');
+        return;
+      }
       for (const bet of bets) {
         if (!bet.t1Player || !bet.t2Player) {
-          setErrorMSG('Hay apuestas incompletas. Asegúrate de ligar quién contra quién.');
+          setErrorMSG('Hay apuestas incompletas. Asegúrate de seleccionar quién contra quién.');
+          return;
+        }
+        if (!bet.amount || parseFloat(bet.amount) <= 0 || !Number.isInteger(Number(bet.amount))) {
+          setErrorMSG('El monto de la apuesta debe ser un número entero mayor a 0.');
+          return;
+        }
+        if (bet.itemType === 'Otro' && !bet.customPrize.trim()) {
+          setErrorMSG('Por favor, especifica el premio personalizado.');
           return;
         }
       }
@@ -191,7 +220,13 @@ export default function RecordMatchForm({ onMatchRecorded }: { onMatchRecorded: 
           type="button"
           onClick={() => {
             setIsDoubles(!isDoubles);
-            setPlayer3(''); setPlayer4('');
+            // Reset all state
+            setPlayer1(''); setPlayer2(''); setPlayer3(''); setPlayer4('');
+            setWinnerTeam(null);
+            setErrorMSG('');
+            setBets([{
+              id: Date.now(), t1Player: '', t2Player: '', amount: '1', itemType: 'Almuerzo', customPrize: ''
+            }]);
           }}
           className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-bold transition-colors ${isDoubles ? 'bg-primary/20 text-primary border border-primary/50' : 'bg-white/5 text-white/50 border border-white/10 hover:bg-white/10'
             }`}
@@ -326,7 +361,7 @@ export default function RecordMatchForm({ onMatchRecorded }: { onMatchRecorded: 
 
           {hasBets ? (
             <div className="flex flex-col gap-3">
-              {bets.map((bet, idx) => (
+              {bets.map((bet) => (
                 <div key={bet.id} className="p-3 bg-black/20 border border-amber-500/30 rounded-xl flex flex-col gap-2">
                   <div className="flex items-center gap-2">
                     <select
@@ -349,9 +384,9 @@ export default function RecordMatchForm({ onMatchRecorded }: { onMatchRecorded: 
                       {getTeamPlayers(2).map(id => <option key={id} value={id}>{getPlayerName(id)}</option>)}
                     </select>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input type="number" step="0.5" min="0.5" className="w-16 bg-black/30 border border-white/5 p-2 text-xs rounded text-center text-white outline-none" value={bet.amount} onChange={(e) => updateBet(bet.id, 'amount', e.target.value)} />
-                    <select className="flex-1 bg-black/30 border border-white/5 p-2 text-xs rounded text-white outline-none" value={bet.itemType} onChange={(e) => updateBet(bet.id, 'itemType', e.target.value)}>
+                    <div className="flex items-center gap-2">
+                      <input type="number" step="1" min="1" className="w-16 bg-black/30 border border-white/5 p-2 text-xs rounded text-center text-white outline-none" value={bet.amount} onChange={(e) => updateBet(bet.id, 'amount', e.target.value)} />
+                      <select className="flex-1 bg-black/30 border border-white/5 p-2 text-xs rounded text-white outline-none" value={bet.itemType} onChange={(e) => updateBet(bet.id, 'itemType', e.target.value)}>
                       {prizesList.map(p => <option key={p.id} value={p.name}>{p.name}</option>)}
                       <option value="Otro">Otro...</option>
                     </select>

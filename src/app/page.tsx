@@ -42,7 +42,7 @@ export default function Home() {
 
       {/* Bottom Section: Match History */}
       <div className="w-full h-96">
-        <MatchHistory refreshTrigger={refreshTrigger} />
+        <MatchHistory refreshTrigger={refreshTrigger} onMatchChanged={refreshData} />
       </div>
       
     </div>

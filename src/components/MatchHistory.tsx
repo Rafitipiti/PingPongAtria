@@ -2,7 +2,7 @@
 
 import { supabase } from '@/lib/supabase';
 import { useEffect, useState } from 'react';
-import { History, CalendarDays, Activity, Users, Gift } from 'lucide-react';
+import { History, CalendarDays, Users, Gift, Trash2, Pencil, X, Save } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { es } from 'date-fns/locale';
 
@@ -29,13 +29,15 @@ type Match = {
   }>;
 };
 
-export default function MatchHistory({ refreshTrigger }: { refreshTrigger: number }) {
+export default function MatchHistory({ refreshTrigger, onMatchChanged }: { refreshTrigger: number, onMatchChanged?: () => void }) {
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchMatches();
-  }, [refreshTrigger]);
+  // Edit states
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editWinnerTeam, setEditWinnerTeam] = useState<1 | 2 | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   const fetchMatches = async () => {
     const { data, error } = await supabase
@@ -69,6 +71,56 @@ export default function MatchHistory({ refreshTrigger }: { refreshTrigger: numbe
       setMatches(data as unknown as Match[]);
     }
     setLoading(false);
+  };
+
+  useEffect(() => {
+    (async () => {
+      await fetchMatches();
+    })();
+  }, [refreshTrigger]);
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('¿Estás seguro de eliminar este partido? Esta acción no se puede deshacer.')) return;
+    
+    setDeletingId(id);
+    const { error } = await supabase.from('matches').delete().eq('id', id);
+    
+    if (error) {
+      console.error('Error deleting match:', error);
+      alert('Error al eliminar el partido.');
+    } else {
+      if (onMatchChanged) onMatchChanged();
+      fetchMatches();
+    }
+    setDeletingId(null);
+  };
+
+  const startEdit = (match: Match) => {
+    setEditingId(match.id);
+    const team1Won = match.winner_id === match.player1_id || match.winner_id === match.player3_id;
+    setEditWinnerTeam(team1Won ? 1 : 2);
+  };
+
+  const saveEdit = async (match: Match) => {
+    if (!editWinnerTeam) return;
+    
+    setIsSaving(true);
+    const winnerId = editWinnerTeam === 1 ? match.player1_id : match.player2_id;
+    
+    const { error } = await supabase
+      .from('matches')
+      .update({ winner_id: winnerId })
+      .eq('id', match.id);
+
+    if (error) {
+      console.error('Error updating match:', error);
+      alert('Error al actualizar el partido.');
+    } else {
+      setEditingId(null);
+      if (onMatchChanged) onMatchChanged();
+      fetchMatches();
+    }
+    setIsSaving(false);
   };
 
   if (loading) return <div className="glass-panel p-6 animate-pulse h-64"></div>;
@@ -119,6 +171,24 @@ export default function MatchHistory({ refreshTrigger }: { refreshTrigger: numbe
                           <Users size={12}/> 2v2
                         </span>
                       )}
+                      
+                      <div className="flex items-center gap-1 ml-2">
+                        <button 
+                          onClick={() => startEdit(match)}
+                          className="p-1 hover:text-white transition-colors"
+                          title="Editar ganador"
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button 
+                          onClick={() => handleDelete(match.id)}
+                          disabled={deletingId === match.id}
+                          className="p-1 hover:text-danger transition-colors disabled:opacity-30"
+                          title="Eliminar partido"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </div>
                   </div>
                   
@@ -132,9 +202,30 @@ export default function MatchHistory({ refreshTrigger }: { refreshTrigger: numbe
                            & {match.player3.name}
                         </div>
                       )}
+                      {editingId === match.id && (
+                        <button 
+                          onClick={() => setEditWinnerTeam(1)}
+                          className={`mt-1 text-[10px] px-2 py-0.5 rounded border ${editWinnerTeam === 1 ? 'bg-success/20 border-success text-success' : 'bg-white/5 border-white/10 text-white/40'}`}
+                        >
+                          Ganó Eq 1
+                        </button>
+                      )}
                     </div>
                     
-                    <div className="px-4 text-white/20 font-bold italic">VS</div>
+                    <div className="px-4 text-white/20 font-bold italic flex flex-col items-center">
+                      {editingId === match.id ? (
+                        <div className="flex flex-col gap-2">
+                          <button onClick={() => saveEdit(match)} disabled={isSaving} className="p-1 bg-success/20 text-success rounded-full hover:bg-success/30">
+                            <Save size={16} />
+                          </button>
+                          <button onClick={() => setEditingId(null)} className="p-1 bg-white/10 text-white/50 rounded-full hover:bg-white/20">
+                            <X size={16} />
+                          </button>
+                        </div>
+                      ) : (
+                        <span>VS</span>
+                      )}
+                    </div>
                     
                     <div className={`flex-1 text-center font-bold flex flex-col gap-1 items-center ${team2Won ? 'text-success text-lg' : 'text-white'}`}>
                       <div className="flex items-center">
@@ -144,6 +235,14 @@ export default function MatchHistory({ refreshTrigger }: { refreshTrigger: numbe
                         <div className="flex items-center text-sm opacity-80">
                            & {match.player4.name}
                         </div>
+                      )}
+                      {editingId === match.id && (
+                        <button 
+                          onClick={() => setEditWinnerTeam(2)}
+                          className={`mt-1 text-[10px] px-2 py-0.5 rounded border ${editWinnerTeam === 2 ? 'bg-success/20 border-success text-success' : 'bg-white/5 border-white/10 text-white/40'}`}
+                        >
+                          Ganó Eq 2
+                        </button>
                       )}
                     </div>
                   </div>

@@ -1,0 +1,8 @@
+# Paso 1: Poner todos tus archivos modificados "En el maletín de envío"
+git add .
+
+# Paso 2: Ponerle una etiqueta descriptiva al maletín
+git commit -m "Cambié el diseño del formulario y quité una columna"
+
+# Paso 3: Enviar el maletín volando a la Nube (GitHub)
+git push

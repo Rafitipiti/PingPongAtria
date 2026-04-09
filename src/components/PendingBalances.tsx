@@ -18,10 +18,6 @@ export default function PendingBalances({ refreshTrigger, onPaymentMade }: { ref
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchBalances();
-  }, [refreshTrigger]);
-
   const fetchBalances = async () => {
     const { data, error } = await supabase
       .from('pending_balances')
@@ -34,18 +30,18 @@ export default function PendingBalances({ refreshTrigger, onPaymentMade }: { ref
     setLoading(false);
   };
 
+  useEffect(() => {
+    (async () => {
+      await fetchBalances();
+    })();
+  }, [refreshTrigger]);
+
   const markAsPaidItem = async (debtorId: string, creditorId: string, itemType: string) => {
     setProcessingId(`${debtorId}-${creditorId}-${itemType}`);
 
-    // Obtenemos todas las apuestas impagas para esta cruza de personas y objeto
-    // Debemos buscar en match_bets (y sacar el ganador de matches para saber quien debe a quien)
-    // Pero para simplificar, usaremos nuestra vista que ya tiene las deudas consolidadas.
-    // La vista pending_balances usa match_bets y matches. 
-    // Lo ideal es traer los unpaid_bets puros desde la BD. Haremos una subquery rapida.
-
     const { data: rawBets, error } = await supabase
       .from('match_bets')
-      .select('id, bet_description, t1_player_id, t2_player_id, created_at, payments(id), matches!inner(winner_id, player1_id, player3_id)')
+      .select('id, bet_amount, bet_description, t1_player_id, t2_player_id, created_at, payments(id), matches!inner(winner_id, player1_id, player3_id)')
       // Filtrar el tipo de item
       .or(`bet_description.eq.${itemType}${itemType === 'Otro' ? ',bet_description.is.null' : ''}`)
       // Donde uno de los dos es el debtor y el otro el creditor
@@ -57,40 +53,45 @@ export default function PendingBalances({ refreshTrigger, onPaymentMade }: { ref
       return;
     }
 
-    // Filtrar aquellas que no tengan pagos registrados y donde el creditor_id realmente ganó la partida asociada.
-    const validUnpaidBets = rawBets.filter((bet: any) => {
-      if (bet.payments && bet.payments.length > 0) return false;
-      const m = bet.matches;
-      // Determinar quién fue el creditor en esta apuesta en base a quién ganó
+    const validUnpaidBets = rawBets.filter((bet) => {
+      if (bet.payments && (bet.payments as { id: string }[]).length > 0) return false;
+      const m = bet.matches as { winner_id: string; player1_id: string; player3_id: string };
       const team1Won = m.winner_id === m.player1_id || m.winner_id === m.player3_id;
       const betCreditorId = team1Won ? bet.t1_player_id : bet.t2_player_id;
-      // Queremos pagar una donde el acreedor sea el de nuestra tarjeta
       return betCreditorId === creditorId;
     });
 
-    if (validUnpaidBets.length === 0) {
-      setProcessingId(null);
-      return;
-    }
-
-    // Pagar uno por uno (el más antiguo primero)
-    const oldestBet = validUnpaidBets.sort((a: any, b: any) =>
+    // El más antiguo primero
+    const oldestBet = (validUnpaidBets as { 
+      id: string; 
+      bet_amount: number; 
+      created_at: string; 
+    }[]).sort((a, b) =>
       new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
     )[0];
 
-    const { error: insertError } = await supabase
-      .from('payments')
-      .insert({
-        match_bet_id: oldestBet.id,
-        paid_by_id: debtorId,
-        paid_to_id: creditorId,
-      });
+    // Lógica 1 a 1: Si hay más de 1, restamos uno. Si hay 1, saldamos.
+    if (oldestBet.bet_amount > 1) {
+      const { error: updateError } = await supabase
+        .from('match_bets')
+        .update({ bet_amount: oldestBet.bet_amount - 1 })
+        .eq('id', oldestBet.id);
+      
+      if (updateError) console.error("Error decrementing bet:", updateError);
+    } else {
+      const { error: insertError } = await supabase
+        .from('payments')
+        .insert({
+          match_bet_id: oldestBet.id,
+          paid_by_id: debtorId,
+          paid_to_id: creditorId,
+        });
+      
+      if (insertError) console.error("Error creating payment:", insertError);
+    }
 
     setProcessingId(null);
-
-    if (!insertError) {
-      onPaymentMade(); // Trigger global refresh
-    }
+    onPaymentMade(); // Trigger global refresh
   };
 
   if (loading) return <div className="glass-panel p-6 animate-pulse h-64"></div>;

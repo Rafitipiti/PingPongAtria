@@ -17,10 +17,6 @@ export default function Leaderboard({ refreshTrigger }: { refreshTrigger: number
   const [stats, setStats] = useState<PlayerStats[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    fetchLeaderboard();
-  }, [refreshTrigger]);
-
   const fetchLeaderboard = async () => {
     // We sort by win rate descending, then total matches descending
     const { data, error } = await supabase
@@ -34,6 +30,12 @@ export default function Leaderboard({ refreshTrigger }: { refreshTrigger: number
     }
     setLoading(false);
   };
+
+  useEffect(() => {
+    (async () => {
+      await fetchLeaderboard();
+    })();
+  }, [refreshTrigger]);
 
   const getRankIcon = (index: number) => {
     if (index === 0) return <Trophy className="text-yellow-400" size={20} />;
