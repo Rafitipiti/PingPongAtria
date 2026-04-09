@@ -54,8 +54,14 @@ export default function PendingBalances({ refreshTrigger, onPaymentMade }: { ref
     }
 
     const validUnpaidBets = rawBets.filter((bet) => {
+      // Si ya tiene pagos registrados, no la contamos
       if (bet.payments && (bet.payments as { id: string }[]).length > 0) return false;
-      const m = bet.matches as { winner_id: string; player1_id: string; player3_id: string };
+
+      // Supabase puede devolver el objeto matches o un array con un objeto
+      const matchesData = Array.isArray(bet.matches) ? bet.matches[0] : bet.matches;
+      if (!matchesData) return false;
+
+      const m = matchesData as { winner_id: string; player1_id: string; player3_id: string | null };
       const team1Won = m.winner_id === m.player1_id || m.winner_id === m.player3_id;
       const betCreditorId = team1Won ? bet.t1_player_id : bet.t2_player_id;
       return betCreditorId === creditorId;
